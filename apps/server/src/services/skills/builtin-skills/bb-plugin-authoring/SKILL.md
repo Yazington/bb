@@ -1578,8 +1578,10 @@ Slot props contracts (versioned, additive-only):
   `experimental_fixedTabs` declares ordered, non-closable page views in that
   same host tab strip: `{ id, title, icon, component, layout? }`. BB opens the
   first fixed tab on the page's first wide-layout visit, but remembers a later
-  user close. Only the active fixed-tab component is mounted, and closing the
-  panel unmounts it. It receives the same `{ subPath }` as the main page. `layout: "padded"` (the default) gives it
+  user close. One tab is active per visible split pane, so multiple fixed-tab
+  components can be mounted concurrently. A component mounts only while its
+  tab is active in a visible pane; closing the panel unmounts it. It receives
+  the same `{ subPath }` as the main page. `layout: "padded"` (the default) gives it
   host padding and scrolling; `layout: "flush"` gives it the full panel content
   region so it can own both. Fixed tabs add content to the shared panel; they
   do not replace its native chrome, Browser, Terminal, or keyboard commands.
@@ -1706,11 +1708,16 @@ projectId }` (nullable fields) and `path` follows the source (workspace:
     id: "compact",
     title: "Compact diffs",
     component: ({ patch, path, experimental_Original: Original }) =>
-      patch.length > 20_000 ? <Original /> : <MyDiff patch={patch} path={path} />,
+      patch.length > 20_000 ? (
+        <Original />
+      ) : (
+        <MyDiff patch={patch} path={path} />
+      ),
   });
   ```
 
   Experimental: see `docs/api_to_audit.md`.
+
 - `messageDirective` → `{ attributes, source, message,
 openWorkspaceFile }` — register a leaf
   assistant-message directive. Registration:
@@ -1827,6 +1834,7 @@ className?, leadingContent?, messageActions? }` —
   panels and plugin nav panels have one; homepage and settings sections do
   not, so code there renders unhighlighted rather than broken.
   Experimental: see `docs/api_to_audit.md`.
+
 - `Markdown` — bb's chat-message markdown renderer (same typography,
   spacing, and code styling as timeline messages). Props:
   `{ content, className? }`. Use it wherever plugin UI quotes or previews

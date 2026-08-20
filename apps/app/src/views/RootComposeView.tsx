@@ -1183,7 +1183,6 @@ function RootComposeSurface({
     activeWorkspaceFileProjectId,
     activeWorkspaceFileSource,
     activeWorkspaceFileStatusLabel,
-    activeBrowserTab,
     browserTabs,
     activateTab,
     closeTab,
@@ -1421,27 +1420,38 @@ function RootComposeSurface({
     });
   }, [browserTabIds, openBrowserTabAndReveal]);
   const renderBrowserDeck = useCallback(
-    ({ canShowNativeBrowserView }: { canShowNativeBrowserView: boolean }) => {
+    ({
+      activeBrowserTabId,
+      canHandleBrowserCommands,
+      canShowNativeBrowserView,
+      onNativeFocus,
+    }: {
+      activeBrowserTabId: string | null;
+      canHandleBrowserCommands: boolean;
+      canShowNativeBrowserView: boolean;
+      onNativeFocus: () => void;
+    }) => {
       if (rootPanelThreadId === null) {
         return null;
       }
       return (
         <LazyBrowserTabDeck
           browserTabs={browserTabs}
-          activeBrowserTabId={activeBrowserTab?.id ?? null}
+          activeBrowserTabId={activeBrowserTabId}
           addressFocusRequest={browserAddressFocusRequest}
           onAddressFocusRequestConsumed={
             handleBrowserAddressFocusRequestConsumed
           }
           environmentId={rootPanelEnvironmentId}
           canShowNativeBrowserView={canShowNativeBrowserView}
+          canHandleBrowserCommands={canHandleBrowserCommands}
+          onNativeFocus={onNativeFocus}
           threadId={rootPanelThreadId}
           onUpdate={updateBrowserTab}
         />
       );
     },
     [
-      activeBrowserTab?.id,
       browserAddressFocusRequest,
       browserTabs,
       handleBrowserAddressFocusRequestConsumed,
@@ -1993,7 +2003,7 @@ function RootComposeSurface({
     ) : (
       original
     );
-  const fileTabContent: ReactNode =
+  const activePanelTabContent: ReactNode =
     activeTerminalId && rootPanelTerminalTarget ? (
       <LazyThreadTerminalPanel
         autoFocus={shouldAutoFocusTerminal}
@@ -2107,7 +2117,7 @@ function RootComposeSurface({
         }}
       />
     ) : undefined;
-  const isBrowserTabActive = activeBrowserTab !== null;
+  const renderRootPanelTabContent = () => activePanelTabContent;
   const rootPanelMetadataContent = useMemo(
     () => (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-1">
@@ -2355,19 +2365,17 @@ function RootComposeSurface({
                 ? (rootPanelTerminalTarget.cwd ?? undefined)
                 : undefined),
             fileTabs,
-            fileTabContent,
-            fileTabContentFillsRegion:
-              activePluginPanelTab !== null &&
-              // See ThreadDetailView: a `fileOpener` tab owns its layout, and
-              // its `file-opener:<id>` actionId never matches a panel action.
-              (activePluginPanelTab.fileOpenerOwner !== undefined ||
+            tabModels: syncedOrderedSecondaryFileTabs,
+            renderTabContent: renderRootPanelTabContent,
+            tabContentFillsRegion: (tab) =>
+              tab.kind === "plugin-panel" &&
+              (tab.fileOpenerOwner !== undefined ||
                 rootPanelNewThreadPanelActions.find(
                   (candidate) =>
-                    candidate.pluginId === activePluginPanelTab.pluginId &&
-                    candidate.id === activePluginPanelTab.actionId,
+                    candidate.pluginId === tab.pluginId &&
+                    candidate.id === tab.actionId,
                 )?.layout === "flush"),
             renderBrowserDeck,
-            isBrowserTabActive,
             isOpen: isSecondaryPanelOpen,
             fixedTabs: [],
             // The shell, tab strip, launcher, resize, and drawer behavior are

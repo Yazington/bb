@@ -40,6 +40,7 @@ import {
   createPluginPageFixedPanelTab,
   createTerminalFixedPanelTab,
   type PluginPageFixedPanelTab,
+  type SecondaryFileFixedPanelTab,
   type TerminalFixedPanelTab,
 } from "@/lib/fixed-panel-tabs-state";
 import { activateSecondaryPanelTabInState } from "@/components/secondary-panel/secondaryPanelTabState";
@@ -182,7 +183,6 @@ export function PluginPanelRightPanelHost({
     activeBrowserTab,
     browserTabs,
     closeTab,
-    isNewTabActive,
     openTab,
     orderedSecondaryFileTabs,
     reorderFileTab,
@@ -310,7 +310,7 @@ export function PluginPanelRightPanelHost({
   }, [activeBrowserTab, browserTabIds, isFocused, openBrowser]);
 
   const startTerminal = useCallback(
-    (target: TerminalCreateTarget) => {
+    (target: TerminalCreateTarget, replaceNewTabId?: string) => {
       if (createTerminal.isPending) return;
       void createTerminal
         .mutateAsync({
@@ -326,7 +326,8 @@ export function PluginPanelRightPanelHost({
           updatePanelState((state) => {
             const tabs = state.secondary.tabs.filter(
               (candidate) =>
-                candidate.id !== state.secondary.activeTabId ||
+                candidate.id !==
+                  (replaceNewTabId ?? state.secondary.activeTabId) ||
                 candidate.kind !== "new-tab",
             );
             return {
@@ -345,14 +346,20 @@ export function PluginPanelRightPanelHost({
     },
     [createTerminal, isCompactViewport, revealPanel, updatePanelState],
   );
-  const startSelectedTerminal = useCallback(() => {
-    if (selectedTerminalHost?.status !== "connected") return;
-    startTerminal({
-      kind: "host_path",
-      hostId: selectedTerminalHost.id,
-      cwd: null,
-    });
-  }, [selectedTerminalHost, startTerminal]);
+  const startSelectedTerminal = useCallback(
+    (replaceNewTabId?: string) => {
+      if (selectedTerminalHost?.status !== "connected") return;
+      startTerminal(
+        {
+          kind: "host_path",
+          hostId: selectedTerminalHost.id,
+          cwd: null,
+        },
+        replaceNewTabId,
+      );
+    },
+    [selectedTerminalHost, startTerminal],
+  );
 
   useAppCommandHandler("terminal.open", () => {
     if (
@@ -386,6 +393,7 @@ export function PluginPanelRightPanelHost({
         return [
           {
             ariaLabel: registration.title,
+            contentFillsRegion: registration.layout === "flush",
             label: registration.title,
             leadingVisual: (
               <PluginIcon
@@ -400,6 +408,21 @@ export function PluginPanelRightPanelHost({
               );
               revealPanel();
             },
+            renderContent: () => {
+              if (panel === null || !isOpen) return null;
+              const FixedTabComponent = registration.component;
+              return (
+                <PluginSlotMount
+                  key={`${pluginId}/${panel.id}/${registration.id}/${panel.generation}`}
+                  pluginId={pluginId}
+                  slotKind="navPanelFixedTab"
+                  slotId={registration.id}
+                  instanceId={panel.id}
+                >
+                  <FixedTabComponent subPath={subPath} />
+                </PluginSlotMount>
+              );
+            },
             tab,
             title: registration.title,
           },
@@ -407,37 +430,14 @@ export function PluginPanelRightPanelHost({
       }),
     [
       fixedViewTabs,
-      panel?.experimental_fixedTabs,
+      isOpen,
+      panel,
       pluginId,
       revealPanel,
+      subPath,
       updatePanelState,
     ],
   );
-  const activeFixedTabRegistration =
-    activeTab?.kind === "plugin-page-fixed" &&
-    activeTab.pluginId === pluginId &&
-    activeTab.pageId === panel?.id
-      ? (panel.experimental_fixedTabs?.find(
-          (registration) => registration.id === activeTab.fixedTabId,
-        ) ?? null)
-      : null;
-  const fixedTabContent = useMemo(() => {
-    if (panel === null || activeFixedTabRegistration === null || !isOpen) {
-      return null;
-    }
-    const FixedTabComponent = activeFixedTabRegistration.component;
-    return (
-      <PluginSlotMount
-        key={`${pluginId}/${panel.id}/${activeFixedTabRegistration.id}/${panel.generation}`}
-        pluginId={pluginId}
-        slotKind="navPanelFixedTab"
-        slotId={activeFixedTabRegistration.id}
-        instanceId={panel.id}
-      >
-        <FixedTabComponent subPath={subPath} />
-      </PluginSlotMount>
-    );
-  }, [activeFixedTabRegistration, isOpen, panel, pluginId, subPath]);
 
   const fileTabs = useMemo<SecondaryPanelFileTab[]>(
     () =>
@@ -513,53 +513,70 @@ export function PluginPanelRightPanelHost({
     ],
   );
 
-  const activeContent = useMemo(
-    () =>
-      activeTerminalTab ? (
-        <LazyThreadTerminalPanel
-          canCreateTerminal
-          fixedPanelTarget={activeTerminalTarget ?? undefined}
-          fixedTerminalId={activeTerminalTab.terminalId}
-          isPanelOpen={isOpen}
-          isPanelPersistedOpen={panelState.secondary.isOpen}
-          panelStateId={panelStateId}
-          syncThreadId={null}
-          target={activeTerminalTarget!}
-        />
-      ) : isNewTabActive ? (
-        <LazyNewTabPage
-          autoFocus={false}
-          projectId={undefined}
-          environmentId={null}
-          currentThreadId=""
-          onAutoFocusHandled={() => undefined}
-          onSelect={() => undefined}
-          onOpenBrowser={
-            isDesktopBrowserAvailable() ? () => openBrowser() : undefined
-          }
-          onStartTerminal={startSelectedTerminal}
-          showFileSearch={false}
-          startTerminalDisabled={
-            createTerminal.isPending ||
-            selectedTerminalHost?.status !== "connected"
-          }
-          startTerminalTrailing={
-            <TerminalHostSelector
-              disabled={createTerminal.isPending}
-              hosts={terminalHosts}
-              isLoading={hostsQuery.isLoading}
-              onChange={setPreferredTerminalHostId}
-              selectedHostId={selectedTerminalHost?.id ?? null}
+  const renderPanelTabContent = useCallback(
+    (tab: SecondaryFileFixedPanelTab) => {
+      switch (tab.kind) {
+        case "browser":
+          return null;
+        case "terminal":
+          if (tab.target === undefined) return null;
+          return (
+            <LazyThreadTerminalPanel
+              canCreateTerminal
+              fixedPanelTarget={tab.target}
+              fixedTerminalId={tab.terminalId}
+              isPanelOpen={isOpen}
+              isPanelPersistedOpen={panelState.secondary.isOpen}
+              panelStateId={panelStateId}
+              syncThreadId={null}
+              target={tab.target}
             />
-          }
-        />
-      ) : null,
+          );
+        case "new-tab":
+          return (
+            <LazyNewTabPage
+              autoFocus={false}
+              projectId={undefined}
+              environmentId={null}
+              currentThreadId=""
+              onAutoFocusHandled={() => undefined}
+              onSelect={() => undefined}
+              onOpenBrowser={
+                isDesktopBrowserAvailable()
+                  ? () => {
+                      activateTab(tab.id);
+                      openBrowser();
+                    }
+                  : undefined
+              }
+              onStartTerminal={() => {
+                activateTab(tab.id);
+                startSelectedTerminal(tab.id);
+              }}
+              showFileSearch={false}
+              startTerminalDisabled={
+                createTerminal.isPending ||
+                selectedTerminalHost?.status !== "connected"
+              }
+              startTerminalTrailing={
+                <TerminalHostSelector
+                  disabled={createTerminal.isPending}
+                  hosts={terminalHosts}
+                  isLoading={hostsQuery.isLoading}
+                  onChange={setPreferredTerminalHostId}
+                  selectedHostId={selectedTerminalHost?.id ?? null}
+                />
+              }
+            />
+          );
+        default:
+          return null;
+      }
+    },
     [
-      activeTerminalTab,
-      activeTerminalTarget,
+      activateTab,
       createTerminal.isPending,
       hostsQuery.isLoading,
-      isNewTabActive,
       isOpen,
       openBrowser,
       panelState.secondary.isOpen,
@@ -582,35 +599,48 @@ export function PluginPanelRightPanelHost({
       onToggleMainCollapse: () => void;
       resizablePanelId?: string;
     }) => {
-      const deck =
+      const renderDeck = (
+        activeBrowserTabId: string | null,
+        canHandleBrowserCommands: boolean,
+        onNativeFocus?: () => void,
+      ) =>
         browserTabs.length === 0 ? null : (
           <LazyBrowserTabDeck
             browserTabs={browserTabs}
-            activeBrowserTabId={activeBrowserTab?.id ?? null}
+            activeBrowserTabId={activeBrowserTabId}
             environmentId={null}
             canShowNativeBrowserView={canShowNativeBrowserView}
+            canHandleBrowserCommands={canHandleBrowserCommands}
+            onNativeFocus={onNativeFocus}
             threadId={panelStateId}
             onUpdate={updateBrowserTab}
           />
         );
+      const drawerFallback = renderDeck(
+        activeBrowserTab?.id ?? null,
+        canShowNativeBrowserView,
+      );
       return (
         <LazyThreadSecondaryPanel
-          drawerFallback={deck}
+          drawerFallback={drawerFallback}
           activeTab={activeTab}
           canUseGitUi={false}
           metadataContent={null}
           fileTabs={fileTabs}
-          fileTabContent={activeContent}
-          fileTabContentFillsRegion={activeTerminalTab !== null}
+          tabModels={orderedSecondaryFileTabs}
+          renderTabContent={renderPanelTabContent}
+          tabContentFillsRegion={(tab) => tab.kind === "terminal"}
+          splitPanelStateId={panelStateId}
           onFileTabReorder={reorderFileTab}
-          browserDeck={deck}
-          isBrowserTabActive={activeBrowserTab !== null}
+          renderBrowserDeck={(activeBrowserTabId, pane) =>
+            renderDeck(
+              activeBrowserTabId,
+              canShowNativeBrowserView && pane.isFocused,
+              pane.onFocusPane,
+            )
+          }
           isOpen={isOpen}
           fixedTabs={fixedTabs}
-          fixedTabContent={fixedTabContent}
-          fixedTabContentFillsRegion={
-            activeFixedTabRegistration?.layout === "flush"
-          }
           showConversationCollapseControl={false}
           showNewTabButton
           onPanelFocus={() => undefined}
@@ -626,18 +656,16 @@ export function PluginPanelRightPanelHost({
     },
     [
       activeBrowserTab,
-      activeContent,
-      activeFixedTabRegistration?.layout,
       activeTab,
-      activeTerminalTab,
       browserTabs,
       fileTabs,
-      fixedTabContent,
       fixedTabs,
       hidePanel,
       isOpen,
       openNewTab,
+      orderedSecondaryFileTabs,
       panelStateId,
+      renderPanelTabContent,
       reorderFileTab,
       updateBrowserTab,
     ],

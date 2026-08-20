@@ -699,7 +699,6 @@ function ThreadDetailViewInternal(props: ThreadDetailViewInternalProps) {
     activeHostFilePath,
     activeStorageFilePath,
     activeWorkspaceFilePath,
-    activePluginPanelTab,
     browserTabs,
     clearActiveFileTabs,
     activateTab,
@@ -744,7 +743,7 @@ function ThreadDetailViewInternal(props: ThreadDetailViewInternalProps) {
     },
     [],
   );
-  // Browser tabs are not rendered through the single `fileTabContent` slot:
+  // Browser tabs are not rendered through the ordinary tab-content callback:
   // each one keeps a live native view that must persist across tab switches, so
   // the deck stays mounted independently of which tab is active.
   const renderBrowserDeck = useCallback(
@@ -2636,7 +2635,7 @@ function ThreadDetailViewInternal(props: ThreadDetailViewInternalProps) {
       thread={thread}
     />
   );
-  const renderSplitTabContent = (
+  const renderSecondaryTabContent = (
     tab: SecondaryFileFixedPanelTab,
   ): ReactNode => {
     switch (tab.kind) {
@@ -2670,9 +2669,17 @@ function ThreadDetailViewInternal(props: ThreadDetailViewInternalProps) {
             currentThreadId={thread.id}
             onAutoFocusHandled={handleNewTabAutoFocusHandled}
             onSelect={handleSelectFileSearchResult}
-            onOpenBrowser={handleOpenBrowser}
+            onOpenBrowser={() => {
+              activateTab(tab.id);
+              handleOpenBrowser();
+            }}
             onStartTerminal={
-              canCreateTerminal ? handleStartTerminal : undefined
+              canCreateTerminal
+                ? () => {
+                    activateTab(tab.id);
+                    handleStartTerminal();
+                  }
+                : undefined
             }
             pluginActions={pluginPanelActions}
           />
@@ -2759,7 +2766,7 @@ function ThreadDetailViewInternal(props: ThreadDetailViewInternalProps) {
         const fileOpenerOriginal =
           tab.fileOpenerOwner === undefined
             ? undefined
-            : renderSplitTabContent(
+            : renderSecondaryTabContent(
                 tab.fileOpenerOwner.kind === "workspace-file-preview"
                   ? {
                       ...tab.fileOpenerOwner.tab,
@@ -2802,13 +2809,6 @@ function ThreadDetailViewInternal(props: ThreadDetailViewInternalProps) {
         );
     }
   };
-  const activeFileTabModel = syncedOrderedSecondaryFileTabs.find(
-    (tab) => tab.id === activeFixedSecondaryTabId,
-  );
-  const fileTabContent = activeFileTabModel
-    ? renderSplitTabContent(activeFileTabModel)
-    : undefined;
-  const isBrowserTabActive = activeBrowserTab !== null;
   const threadDetailContent = (
     <MarkdownLocalFileContextMenuContext.Provider
       value={getLocalFileContextMenuItems}
@@ -2886,24 +2886,10 @@ function ThreadDetailViewInternal(props: ThreadDetailViewInternalProps) {
             environmentId: thread.environmentId ?? undefined,
             workspaceRootPath: environment?.path,
             fileTabs,
-            fileTabContent,
-            fileTabContentFillsRegion:
-              activePluginPanelTab !== null &&
-              // A plugin `fileOpener` owns its own layout and scrolling, so it
-              // gets the definite-height region rather than the preview's
-              // scroll container — the same treatment as a "flush" action tab.
-              // Its actionId is `file-opener:<id>`, which never matches a
-              // threadPanelAction, so it needs its own arm here.
-              (activePluginPanelTab.fileOpenerOwner !== undefined ||
-                pluginThreadPanelActions.find(
-                  (candidate) =>
-                    candidate.pluginId === activePluginPanelTab.pluginId &&
-                    candidate.id === activePluginPanelTab.actionId,
-                )?.layout === "flush"),
             splitPanelStateId: thread.id,
-            splitTabModels: syncedOrderedSecondaryFileTabs,
-            renderSplitTabContent,
-            splitTabContentFillsRegion: (tab) =>
+            tabModels: syncedOrderedSecondaryFileTabs,
+            renderTabContent: renderSecondaryTabContent,
+            tabContentFillsRegion: (tab) =>
               tab.kind === "plugin-panel" &&
               (tab.fileOpenerOwner !== undefined ||
                 pluginThreadPanelActions.find(
@@ -2912,7 +2898,6 @@ function ThreadDetailViewInternal(props: ThreadDetailViewInternalProps) {
                     candidate.id === tab.actionId,
                 )?.layout === "flush"),
             renderBrowserDeck,
-            isBrowserTabActive,
             isOpen: isSecondaryPanelOpen,
             onClose: closeSecondaryPanel,
             onCollapse: closeSecondaryPanel,
